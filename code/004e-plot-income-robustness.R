@@ -65,6 +65,18 @@
 
 
 # Plot the results -----------------------------------------------------------------------
+# ADJUST: Output file type
+  fl_typ = 'svg'
+  if (fl_typ == 'svg') {
+    dv = svglite::svglite
+  } else if (fl_typ == 'pdf') {
+    dv = grDevices::cairo_pdf
+  } else if (fl_typ == 'png') {
+    dv = ragg::agg_png
+  } else {
+    stop('Invalid output file type')
+  }
+
   # Plot the results for income
   fig_pct =
     ggplot(
@@ -93,28 +105,31 @@
     scale_color_manual(
       'Fixed effects',
       values = viridis::magma(100)[c(20, 50, 80)],
-      labels = c('\"Stnd.\"', 'Stnd. + Inc. × Mo.', 'Stnd. + Inc. × Wk.')
+      labels = c(
+        '\"Stnd.\" (CBG + w.o.s. + St. × Yr)',
+        'Stnd. + Inc. × Mo.',
+        'Stnd. + Inc. × Wk.'
+      )
     ) +
     scale_fill_manual(
       'Fixed effects',
       values = viridis::magma(100)[c(20, 50, 80)],
-      labels = c('\"Stnd.\"', 'Stnd. + Inc. × Mo.', 'Stnd. + Inc. × Wk.')
+      labels = c(
+        '\"Stnd.\" (CBG + w.o.s. + St. × Yr)',
+        'Stnd. + Inc. × Mo.',
+        'Stnd. + Inc. × Wk.'
+      )
     ) +
-    theme(legend.position = 'none')
+    theme(legend.position = 'bottom')
   # Save
   cowplot::save_plot(
-    filename = here('figures', 'robust-fe-pct-inc.pdf'),
-    device = grDevices::cairo_pdf,
+    filename = here('figures', paste0('robust-fe-pct-inc.', fl_typ)),
+    device = dv,
     plot = fig_pct,
     base_width = 6,
     base_height = 3.5
   )
-  cowplot::save_plot(
-    filename = here('figures', 'robust-fe-pct-inc.png'),
-    plot = fig_pct,
-    base_width = 6,
-    base_height = 3.5
-  )
+
   # Plot the results for distance
   fig_dist =
     ggplot(
@@ -143,25 +158,26 @@
     scale_color_manual(
       'Fixed effects',
       values = viridis::magma(100)[c(20, 50, 80)],
-      labels = c('\"Stnd.\"', 'Stnd. + Inc. × Mo.', 'Stnd. + Inc. × Wk.')
+      labels = c(
+        '\"Stnd.\" (CBG + w.o.s. + St. × Yr)',
+        'Stnd. + Inc. × Mo.',
+        'Stnd. + Inc. × Wk.'
+      )
     ) +
     scale_fill_manual(
       'Fixed effects',
       values = viridis::magma(100)[c(20, 50, 80)],
-      labels = c('\"Stnd.\"', 'Stnd. + Inc. × Mo.', 'Stnd. + Inc. × Wk.')
+      labels = c(
+        '\"Stnd.\" (CBG + w.o.s. + St. × Yr)',
+        'Stnd. + Inc. × Mo.',
+        'Stnd. + Inc. × Wk.'
+      )
     ) +
-    theme(legend.position = 'none')
+    theme(legend.position = 'bottom')
   # Save
   cowplot::save_plot(
-    filename = here('figures', 'robust-fe-dist-inc.pdf'),
-    device = grDevices::cairo_pdf,
-    plot = fig_dist,
-    base_width = 6,
-    base_height = 3.5
-  )
-  cowplot::save_plot(
-    filename = here('figures', 'robust-fe-dist-inc.png'),
-    device = 'png',
+    filename = here('figures', paste0('robust-fe-dist-inc.', fl_typ)),
+    device = dv,
     plot = fig_dist,
     base_width = 6,
     base_height = 3.5

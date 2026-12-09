@@ -11,7 +11,7 @@
 # Load and prep data ---------------------------------------------------------------------
   # Source the script that loads and prepares the data
   here::here('code', '002b-prep-analysis-data.R') |> source()
-  pacman::p_load(colorspace)
+  pacman::p_load(marginaleffects, colorspace)
   # Load (processed) predicted PM data
   exp_dt =
     here('data-processed', 'pm-smoke-burke', 'cbg-week-pm-smoke.fst') |>
@@ -251,175 +251,279 @@
 
 
 # Estimate and plot event study ----------------------------------------------------------
-    # Build formula
-    event_f =
-      paste0(
-        # Outcome variables
-        'c(',
-        paste(outcome_dt$var, collapse = ', '),
-        ') ~ ',
-        # Event-study period indicators (excluding p_drop)
-        str_subset(names(event_trt), '^p[0-9]{2}$') |>
-          str_subset(p_drop, negate = TRUE) |>
-          paste(collapse = ' + '),
-        # Fixed effects
-        ' | cbg_wk + state ^ yr'
-      ) |>
-      as.formula()
-    # Estimate the event study
-    event_est =
-      feols(
-        event_f,
-        data = event_trt[county != '06073' & i_rural == 0 & !(cbg_home %in% fire_dt$cbg)],
-        fsplit = ~upper_inc,
-        cluster = ~county + mo ^ yr,
-        weights = ~pop
+  # Build formula
+  event_f =
+    paste0(
+      # Outcome variables
+      'c(',
+      paste(outcome_dt$var, collapse = ', '),
+      ') ~ ',
+      # Event-study period indicators (excluding p_drop)
+      str_subset(names(event_trt), '^p[0-9]{2}$') |>
+        str_subset(p_drop, negate = TRUE) |>
+        paste(collapse = ' + '),
+      # Fixed effects
+      ' | cbg_wk + state ^ yr'
+    ) |>
+    as.formula()
+  # Estimate the event study
+  event_est =
+    feols(
+      event_f,
+      data = event_trt[county != '06073' & i_rural == 0 & !(cbg_home %in% fire_dt$cbg)],
+      fsplit = ~upper_inc,
+      cluster = ~county + mo ^ yr,
+      weights = ~pop
+    )
+  # Create dataset for the event study: estimates and CIs
+  plot_dt = cbind(
+    event_est |> coeftable() |> extract(, c(1, 3:6)),
+    event_est |> confint() |> extract(, 6:7)
+  )
+  setDT(plot_dt)
+  setnames(
+    plot_dt,
+    c('id', 'sample', 'outcome', 'period', 'estimate', 'conf_low', 'conf_high')
+  )
+  # Add omitted period
+  plot_dt = rbindlist(list(
+    plot_dt,
+    plot_dt[period == 'p01'] |>
+      fmutate(
+        period = p_drop,
+        estimate = 0,
+        conf_low = 0,
+        conf_high = 0
       )
-    # Create dataset for the event study: estimates and CIs
-    plot_dt = cbind(
-      event_est |> coeftable() |> extract(, c(1, 3:6)),
-      event_est |> confint() |> extract(, 6:7)
+  ), use.names = TRUE, fill = TRUE)
+  # Make event time
+  setorder(plot_dt, id, period)
+  plot_dt[, time := rep(-n_pre:n_post), by = id]
+  # Iterate over outcomes to plot
+  plot_list = lapply(
+    X = seq_len(outcome_dt[, fndistinct(var)]),
+    FUN = function(i) {
+      # Create two figures: 1, full sample; 2, sub-group comparisons
+      # Subset results data to current outcome
+      out_dt = plot_dt[outcome == outcome_dt$var[i]]
+      # Now grab full and het samples
+      all_dt = out_dt[str_detect(sample, 'Full')]
+      het_dt = out_dt[!str_detect(sample, 'Full')]
+      # Grab the info for the current plot
+      plot_info = plot_dt[id == i, .(id, sample, outcome)][1,]
+      # Merge with outcome info
+      plot_info = outcome_dt[i, ]
+      # Amend filename with sample information
+      plot_info[, `:=`(
+        f_all = paste0(outcome_dt$filename[i], '-', 'full', '.', file_type),
+        f_het = paste0(outcome_dt$filename[i], '-', splt_nm, '.', file_type)
+      )]
+      # Full-sample plot
+      event_full =
+        ggplot(
+          data = all_dt,
+          aes(
+            x = time,
+            y = estimate,
+            ymin = conf_low,
+            ymax = conf_high,
+          )
+        ) +
+        geom_hline(yintercept = 0, size = .25) +
+        geom_vline(xintercept = 0, size = .25, linetype = 'dashed') +
+        scale_x_continuous('Weeks relative to first smoke exposure') +
+        scale_y_continuous(
+          name = plot_info$label,
+          labels = plot_info$format[[1]]
+        ) +
+        geom_ribbon(
+          color = NA,
+          fill = plot_info$clr,
+          position = position_dodge2(width = .3),
+          alpha = .1
+        ) +
+        geom_pointrange(
+          position = position_dodge2(width = .3),
+          color = plot_info$clr
+        ) +
+        theme_minimal(
+          base_family = 'Fira Sans Extra Condensed',
+          base_size = 8
+        ) +
+        theme(legend.position = 'none')
+      # Save full-sample plot
+      ggsave(
+        path = here('figures', 'event-study'),
+        filename = plot_info$f_all,
+        device = ifelse(file_type == 'svg', svglite::svglite, cairo_pdf),
+        plot = event_full,
+        height = 2.25,
+        width = 6.5,
+        dpi = 450
+      )
+      # Split-sample plot
+      event_het =
+        ggplot(
+          data = het_dt,
+          aes(
+            x = time,
+            y = estimate,
+            ymin = conf_low,
+            ymax = conf_high,
+            group = sample
+          )
+        ) +
+        geom_hline(yintercept = 0, size = .25) +
+        geom_vline(xintercept = 0, size = .25, linetype = 'dashed') +
+        scale_x_continuous('Weeks relative to first smoke exposure') +
+        scale_y_continuous(
+          name = plot_info$label,
+          labels = plot_info$format[[1]]
+        ) +
+        geom_ribbon(
+          aes(fill = sample),
+          color = NA,
+          position = position_dodge2(width = .3),
+          alpha = .1
+        ) +
+        geom_pointrange(
+          aes(color = sample),
+          position = position_dodge2(width = .3),
+        ) +
+        theme_minimal(
+          base_family = 'Fira Sans Extra Condensed',
+          base_size = 8
+        ) +
+        scale_color_manual(
+          name = 'Income group:',
+          labels = splt_labels,
+          values = c(
+            plot_info$clr |> darken(amount = .2, method = 'relative'),
+            plot_info$clr |> lighten(amount = .4, method = 'relative')
+          )
+        ) +
+        scale_fill_manual(
+          name = 'Income group:',
+          labels = splt_labels,
+          values = c(
+            plot_info$clr |> darken(amount = .2, method = 'relative'),
+            plot_info$clr |> lighten(amount = .4, method = 'relative')
+          )
+        ) +
+        theme(legend.position = 'bottom')
+      # Save full-sample plot
+      ggsave(
+        path = here('figures', 'event-study'),
+        filename = plot_info$f_het,
+        device = ifelse(file_type == 'svg', svglite::svglite, cairo_pdf),
+        plot = event_het,
+        height = 2.6,
+        width = 6.5,
+        dpi = 450
+      )
+    }
+  )
+
+
+# Formally test event heterogeneity ------------------------------------------------------
+  # Grab event-study period names
+  p_names =
+    str_subset(names(event_trt), '^p[0-9]{2}$') |>
+    str_subset(p_drop, negate = TRUE)
+  # Build formula for event-study regression with interaction terms
+  event_int_f =
+    paste0(
+      # Outcome variables
+      '1 - pct_same_county ~ ',
+      # Event-study period indicators (excluding p_drop)
+      p_names |> paste(collapse = ' + '),
+      # Interact with income level
+      ' + ',
+      paste0(p_names, ':upper_inc') |> paste(collapse = ' + '),
+      # Fixed effects
+      ' | cbg_wk ^ upper_inc + state ^ yr ^ upper_inc'
+    ) |>
+    as.formula()
+  # Estimate
+  event_int_est =
+    feols(
+      event_int_f,
+      data = event_trt[
+        !is.na(upper_inc) &
+        county != '06073' &
+        i_rural == 0 &
+        !(cbg_home %in% fire_dt$cbg)
+      ],
+      cluster = ~county + mo ^ yr,
+      weights = ~pop
     )
-    setDT(plot_dt)
-    setnames(
-      plot_dt,
-      c('id', 'sample', 'outcome', 'period', 'estimate', 'conf_low', 'conf_high')
-    )
-    # Add omitted period
-    plot_dt = rbindlist(list(
-      plot_dt,
-      plot_dt[period == 'p01'] |>
-        fmutate(
-          period = p_drop,
-          estimate = 0,
-          conf_low = 0,
-          conf_high = 0
-        )
-    ), use.names = TRUE, fill = TRUE)
-    # Make event time
-    setorder(plot_dt, id, period)
-    plot_dt[, time := rep(-n_pre:n_post), by = id]
-    # Iterate over outcomes to plot
-    plot_list = lapply(
-      X = seq_len(outcome_dt[, fndistinct(var)]),
-      FUN = function(i) {
-        # Create two figures: 1, full sample; 2, sub-group comparisons
-        # Subset results data to current outcome
-        out_dt = plot_dt[outcome == outcome_dt$var[i]]
-        # Now grab full and het samples
-        all_dt = out_dt[str_detect(sample, 'Full')]
-        het_dt = out_dt[!str_detect(sample, 'Full')]
-        # Grab the info for the current plot
-        plot_info = plot_dt[id == i, .(id, sample, outcome)][1,]
-        # Merge with outcome info
-        plot_info = outcome_dt[i, ]
-        # Amend filename with sample information
-        plot_info[, `:=`(
-          f_all = paste0(outcome_dt$filename[i], '-', 'full', '.', file_type),
-          f_het = paste0(outcome_dt$filename[i], '-', splt_nm, '.', file_type)
-        )]
-        # Full-sample plot
-        event_full =
-          ggplot(
-            data = all_dt,
-            aes(
-              x = time,
-              y = estimate,
-              ymin = conf_low,
-              ymax = conf_high,
-            )
-          ) +
-          geom_hline(yintercept = 0, size = .25) +
-          geom_vline(xintercept = 0, size = .25, linetype = 'dashed') +
-          scale_x_continuous('Weeks relative to first smoke exposure') +
-          scale_y_continuous(
-            name = plot_info$label,
-            labels = plot_info$format[[1]]
-          ) +
-          geom_ribbon(
-            color = NA,
-            fill = plot_info$clr,
-            position = position_dodge2(width = .3),
-            alpha = .1
-          ) +
-          geom_pointrange(
-            position = position_dodge2(width = .3),
-            color = plot_info$clr
-          ) +
-          theme_minimal(
-            base_family = 'Fira Sans Extra Condensed',
-            base_size = 8
-          ) +
-          theme(legend.position = 'none')
-        # Save full-sample plot
-        ggsave(
-          path = here('figures', 'event-study'),
-          filename = plot_info$f_all,
-          device = ifelse(file_type == 'svg', svglite::svglite, cairo_pdf),
-          plot = event_full,
-          height = 2.25,
-          width = 6.5,
-          dpi = 450
-        )
-        # Split-sample plot
-        event_het =
-          ggplot(
-            data = het_dt,
-            aes(
-              x = time,
-              y = estimate,
-              ymin = conf_low,
-              ymax = conf_high,
-              group = sample
-            )
-          ) +
-          geom_hline(yintercept = 0, size = .25) +
-          geom_vline(xintercept = 0, size = .25, linetype = 'dashed') +
-          scale_x_continuous('Weeks relative to first smoke exposure') +
-          scale_y_continuous(
-            name = plot_info$label,
-            labels = plot_info$format[[1]]
-          ) +
-          geom_ribbon(
-            aes(fill = sample),
-            color = NA,
-            position = position_dodge2(width = .3),
-            alpha = .1
-          ) +
-          geom_pointrange(
-            aes(color = sample),
-            position = position_dodge2(width = .3),
-          ) +
-          theme_minimal(
-            base_family = 'Fira Sans Extra Condensed',
-            base_size = 8
-          ) +
-          scale_color_manual(
-            name = 'Income group:',
-            labels = splt_labels,
-            values = c(
-              plot_info$clr |> darken(amount = .2, method = 'relative'),
-              plot_info$clr |> lighten(amount = .4, method = 'relative')
-            )
-          ) +
-          scale_fill_manual(
-            name = 'Income group:',
-            labels = splt_labels,
-            values = c(
-              plot_info$clr |> darken(amount = .2, method = 'relative'),
-              plot_info$clr |> lighten(amount = .4, method = 'relative')
-            )
-          ) +
-          theme(legend.position = 'bottom')
-        # Save full-sample plot
-        ggsave(
-          path = here('figures', 'event-study'),
-          filename = plot_info$f_het,
-          device = ifelse(file_type == 'svg', svglite::svglite, cairo_pdf),
-          plot = event_het,
-          height = 2.6,
-          width = 6.5,
-          dpi = 450
-        )
-      }
-    )
+  # Joint test of pre-smoke (lower income)
+  hypotheses(
+    model =
+      event_int_est,
+    joint =
+      head(p_names, n_pre - 1)
+  )
+  # Average pre-smoke (lower income)
+  hypotheses(
+    model = event_int_est,
+    hypothesis =
+      paste0(
+        paste0(head(p_names, n_pre - 1), collapse = ' + '),
+        ' = 0'
+      )
+  )
+  # Joint test of pre-smoke (higher income)
+  hypotheses(
+    model =
+      event_int_est,
+    joint =
+      paste0(head(p_names, n_pre - 1), ':upper_inc')
+  )
+  # Average pre-smoke (higher income)
+  hypotheses(
+    model =
+      event_int_est,
+    hypothesis =
+      paste0(
+        paste0('`', head(p_names, n_pre - 1) |> paste0(':upper_inc`'), collapse = ' + '),
+        ' = 0'
+      )
+  )
+  # Joint test of post-treatment coefficients
+  hypotheses(
+    model =
+      event_int_est,
+    joint =
+      tail(p_names, n_post + 1)
+  )
+  hypotheses(
+    model =
+      event_int_est,
+    joint =
+      paste0(tail(p_names, n_post + 1), ':upper_inc')
+  )
+  # Test avg post-smoke vs. avg pre-smoke (lower income)
+  hypotheses(
+    model =
+      event_int_est,
+    hypothesis =
+      paste0(
+        '(', paste0(head(p_names, n_pre - 1), collapse = ' + '), ') / ', n_pre - 1, ' >= ',
+        '(', paste0(tail(p_names, n_post + 1), collapse = ' + '), ') / ', n_post + 1
+      )
+  )
+  # Test avg post-smoke vs. avg pre-smoke (higher income)
+  hypotheses(
+    model =
+      event_int_est,
+    hypothesis =
+      paste0(
+        '(',
+        paste0('`', head(p_names, n_pre - 1), ':upper_inc`', collapse = ' + '),
+        ') / ', n_pre - 1, ' >= ',
+        '(',
+        paste0('`', tail(p_names, n_post + 1), ':upper_inc`', collapse = ' + '),
+        ') / ', n_post + 1
+      )
+  )

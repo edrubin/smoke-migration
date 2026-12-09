@@ -49,14 +49,14 @@
   # New 'fitstat': Number of observations in millions
   fitstat_register(
     type = 'n_m',
-    fun = function(est) round(est$nobs / 1e6, 2) %>% as.character(),
+    fun = function(est) round(est$nobs / 1e6, 2) |> as.character(),
     alias = 'N obs. (millions)'
   )
   # New 'fitstat': Mean of dependent variable
   fitstat_register(
     type = 'y_mean',
     fun = function(est) {
-      fmean(est$residuals + est$fitted.values) %>% round(2) %>% as.character()
+      fmean(est$residuals + est$fitted.values) |> round(2) |> as.character()
     },
     alias = 'Mean of dependent variable'
   )
